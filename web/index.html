@@ -1,3 +1,212 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Fossil Web</title></head>
-<body><p>Demo landing via slice PR.</p></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fossil Web — scrub a site through its fossils</title>
+<meta name="description" content="Append-only web demo: every version fossilised, URLs time-addressable, diffs between fossils, tombstones instead of silent deletion.">
+<link rel="stylesheet" href="fossil.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Fossil Web</h1>
+    <p class="lede">An append-only web: every version of a page is fossilised,
+    addresses carry a date (<span class="mono">site@2025-04-20</span>), nothing
+    silently changes, and withdrawal leaves a tombstone instead of a hole.
+    Scrub the example site below through its fossils.</p>
+    <p class="banner"><strong>Labelled simulation</strong><br>
+    This static page cannot run the Python fossil store, so it embeds example
+    fossils of one fictional site, <span class="mono">harbourlights.example/</span>,
+    and resolves, diffs and counts bytes from that embedded data in your
+    browser. Hashes shown are the real SHA-256 values for the embedded
+    content. No network requests are made.</p>
+  </header>
+
+  <div id="loading" role="status" aria-label="Loading the fossil timeline">
+    <p>Loading fossils…</p>
+    <div class="bar" aria-hidden="true"><span></span></div>
+  </div>
+  <noscript><p>This demo needs JavaScript to scrub the embedded fossils.
+  The fossil data itself is in this page, in the block labelled
+  <span class="mono">fossil-data</span>.</p></noscript>
+
+  <main id="app" hidden>
+    <section aria-labelledby="address-heading">
+      <h2 id="address-heading">Time-address bar</h2>
+      <form id="address-form">
+        <label for="address-input">Resolve a time address (site@date)</label>
+        <div class="address-row">
+          <input id="address-input" name="address" type="text" autocomplete="off"
+                 spellcheck="false" aria-describedby="address-hint">
+          <button type="submit" id="address-go">Resolve</button>
+        </div>
+        <p class="hint" id="address-hint">A bare date means the end of that day,
+        UTC. You get the newest fossil at or before that moment — or an honest
+        “not found” if you ask for a time before the first fossil. Try a date
+        in 2023 to see that, or a date after 2026-02-01 to meet the tombstone.</p>
+      </form>
+      <p id="address-result" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="scrub-heading">
+      <h2 id="scrub-heading">Scrub through the fossils</h2>
+      <label for="timeline">Timeline of fossils for harbourlights.example/</label>
+      <div class="scrub-row">
+        <button type="button" id="prev-fossil" class="secondary"
+                aria-label="Previous fossil">← Prev</button>
+        <input type="range" id="timeline" min="0" max="5" step="1" value="4"
+               aria-describedby="scrub-hint">
+        <button type="button" id="next-fossil" class="secondary"
+                aria-label="Next fossil">Next →</button>
+      </div>
+      <div class="ticks" aria-hidden="true">
+        <span id="tick-first"></span><span id="tick-last"></span>
+      </div>
+      <p class="hint" id="scrub-hint">Keyboard: left and right arrow keys step
+      between fossils, Home jumps to the first, End to the last.</p>
+      <p id="scrub-announcer" class="hint" role="status" aria-live="polite"></p>
+
+      <div class="status-line">
+        <span id="fossil-date"></span>
+        <span id="fossil-position"></span>
+        <span id="fossil-status" class="badge">Status: not loaded yet</span>
+      </div>
+
+      <iframe id="fossil-frame" sandbox="" title="Rendered fossil (sandboxed preview)"></iframe>
+
+      <div id="tombstone-panel" hidden>
+        <p class="stone">🪦 Tombstone — this page was withdrawn</p>
+        <p id="tombstone-reason"></p>
+        <p id="tombstone-date"></p>
+      </div>
+
+      <dl class="meta" aria-label="Fossil metadata">
+        <dt>Sequence</dt><dd id="meta-seq"></dd>
+        <dt>Timestamp</dt><dd id="meta-timestamp"></dd>
+        <dt>Time address</dt><dd id="meta-address" class="mono"></dd>
+        <dt>Content</dt><dd id="meta-bytes"></dd>
+        <dt>Content hash</dt><dd id="meta-content-hash" class="mono"></dd>
+        <dt>Previous hash</dt><dd id="meta-prev-hash" class="mono"></dd>
+        <dt>Fossil hash</dt><dd id="meta-fossil-hash" class="mono"></dd>
+      </dl>
+      <p class="hint">Hashes are truncated for display; hover or focus a value
+      for the full hash. Each fossil hash chains to the previous fossil, so
+      rewriting history would break the chain.</p>
+    </section>
+
+    <section aria-labelledby="diff-heading">
+      <h2 id="diff-heading">Diff against the previous fossil</h2>
+      <p class="diff-legend" id="diff-summary"></p>
+      <p class="diff-legend">Every line is labelled in words — “added”,
+      “removed” or “same” — not by colour alone.</p>
+      <pre id="diff-view" aria-label="Line-by-line diff against the previous fossil"></pre>
+    </section>
+
+    <section aria-labelledby="stats-heading">
+      <h2 id="stats-heading">Embedded example, counted</h2>
+      <dl class="stats">
+        <div><dt>Fossils embedded</dt><dd id="stat-fossils"></dd></div>
+        <div><dt>Snapshot bytes (sum of fossil contents)</dt><dd id="stat-bytes"></dd></div>
+        <div><dt>Date range</dt><dd id="stat-range"></dd></div>
+        <div><dt>Tombstones</dt><dd id="stat-tombstones"></dd></div>
+      </dl>
+      <p class="hint">These figures are computed in your browser from the
+      embedded fossils above — they describe this example only, not a
+      benchmark. The real store delta-encodes each fossil against its
+      predecessor; storage still grows forever, and how much delta encoding
+      saves depends on how small the edits are.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Fossil Web is a research example, not a standards proposal. A tombstone
+    is not erasure: it withdraws a page going forward while earlier fossils
+    remain readable — that tension with the right to be forgotten is real and
+    is discussed in the specification.</p>
+  </footer>
+</div>
+
+<script type="application/json" id="fossil-data">
+{
+  "site": "harbourlights.example/",
+  "label": "Embedded example fossils (simulation data)",
+  "fossils": [
+    {
+      "seq": 1,
+      "url": "harbourlights.example/",
+      "timestamp": "2024-03-01T09:00:00Z",
+      "content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\n<title>Harbour Lights Café</title></head>\n<body>\n<h1>Harbour Lights Café</h1>\n<p>A small café by the pier. We opened this spring.</p>\n<h2>Today at the counter</h2>\n<ul>\n<li>Soup of the day — tomato and basil, £4.50</li>\n<li>Main — cheese toastie, £6.00</li>\n<li>Dessert — lemon drizzle cake, £3.50</li>\n</ul>\n<p>Open 08:00–16:00, Tuesday to Sunday.</p>\n</body>\n</html>\n",
+      "content_type": "text/html",
+      "tombstone": false,
+      "reason": "",
+      "content_hash": "89e921391defe2ac666f8ee8faed6cb9ba42104df5084c99cd871d194c7d45f7",
+      "prev_hash": "",
+      "fossil_hash": "0095d34a6cae53130e6c52b18c841181c3630ff4624f4512575acccd696410b8"
+    },
+    {
+      "seq": 2,
+      "url": "harbourlights.example/",
+      "timestamp": "2024-06-15T09:00:00Z",
+      "content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\n<title>Harbour Lights Café</title></head>\n<body>\n<h1>Harbour Lights Café</h1>\n<p>A small café by the pier. Summer terrace now open.</p>\n<h2>Today at the counter</h2>\n<ul>\n<li>Soup of the day — chilled pea and mint, £4.75</li>\n<li>Main — crab sandwich, £8.50</li>\n<li>Dessert — strawberry pavlova, £4.25</li>\n</ul>\n<p>Dogs welcome on the terrace.</p>\n<p>Open 08:00–18:00, every day.</p>\n</body>\n</html>\n",
+      "content_type": "text/html",
+      "tombstone": false,
+      "reason": "",
+      "content_hash": "3b43a859e10f823acdbbdc174eab670f48b13f215e1c67b5beb3501a424e36ca",
+      "prev_hash": "0095d34a6cae53130e6c52b18c841181c3630ff4624f4512575acccd696410b8",
+      "fossil_hash": "5f23ccd669a23bea1d100a813b929b2a33fad858cb459d7087093f6f42d57016"
+    },
+    {
+      "seq": 3,
+      "url": "harbourlights.example/",
+      "timestamp": "2024-11-02T09:00:00Z",
+      "content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\n<title>Harbour Lights Café</title></head>\n<body>\n<h1>Harbour Lights Café</h1>\n<p>A small café by the pier. Winter hours from this week.</p>\n<h2>Today at the counter</h2>\n<ul>\n<li>Soup of the day — roasted squash, £4.75</li>\n<li>Main — cheese toastie, £6.50</li>\n<li>Dessert — sticky toffee pudding, £4.50</li>\n</ul>\n<p>Dogs welcome inside, by the fire.</p>\n<p>Open 09:00–15:00, Wednesday to Sunday.</p>\n</body>\n</html>\n",
+      "content_type": "text/html",
+      "tombstone": false,
+      "reason": "",
+      "content_hash": "6a0b571a33bb029fd6dfbccceb6ae73ad18120a31003c9e7660033d2064c0154",
+      "prev_hash": "5f23ccd669a23bea1d100a813b929b2a33fad858cb459d7087093f6f42d57016",
+      "fossil_hash": "00014cf1d8bf9518b54bad8d1a79a606d42f418abb2178693800b334f0011c80"
+    },
+    {
+      "seq": 4,
+      "url": "harbourlights.example/",
+      "timestamp": "2025-04-20T09:00:00Z",
+      "content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\n<title>Harbour Lights Café & Bakery</title></head>\n<body>\n<h1>Harbour Lights Café & Bakery</h1>\n<p>We now bake our own bread every morning.</p>\n<h2>Today at the counter</h2>\n<ul>\n<li>Soup of the day — wild garlic and potato, £5.00</li>\n<li>Main — sourdough toastie, £7.00</li>\n<li>Dessert — rhubarb crumble, £4.75</li>\n</ul>\n<p>Dogs welcome inside and on the terrace.</p>\n<p>Open 08:00–17:00, every day.</p>\n</body>\n</html>\n",
+      "content_type": "text/html",
+      "tombstone": false,
+      "reason": "",
+      "content_hash": "1b1de4cd3b4ecd89699ff9786fe26ff3fddbafdcf5f25777cc639b2d38527af9",
+      "prev_hash": "00014cf1d8bf9518b54bad8d1a79a606d42f418abb2178693800b334f0011c80",
+      "fossil_hash": "f04a9bd1ccaf34132fc576de88a0570f8e91b350e788f17567615be3b6f68b91"
+    },
+    {
+      "seq": 5,
+      "url": "harbourlights.example/",
+      "timestamp": "2025-09-10T09:00:00Z",
+      "content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\n<title>Harbour Lights Café & Bakery</title></head>\n<body>\n<h1>Harbour Lights Café & Bakery</h1>\n<p>We now bake our own bread every morning. Thank you for a busy summer.</p>\n<h2>Today at the counter</h2>\n<ul>\n<li>Soup of the day — sweetcorn chowder, £5.25</li>\n<li>Main — sourdough toastie, £7.25</li>\n<li>Dessert — plum and almond tart, £5.00</li>\n</ul>\n<p>Last orders 30 minutes before close.</p>\n<p>Open 08:00–17:00, every day.</p>\n</body>\n</html>\n",
+      "content_type": "text/html",
+      "tombstone": false,
+      "reason": "",
+      "content_hash": "f8fc751e3a5dc41d61a56bcb586082d15c7bb32d91f92f23ed763fc64b19e91c",
+      "prev_hash": "f04a9bd1ccaf34132fc576de88a0570f8e91b350e788f17567615be3b6f68b91",
+      "fossil_hash": "50301b175ad01258b5ac9ed7fd3b2c5658a80a55c7c827ccf4c27fb4433d8983"
+    },
+    {
+      "seq": 6,
+      "url": "harbourlights.example/",
+      "timestamp": "2026-02-01T09:00:00Z",
+      "content": "",
+      "content_type": "text/html",
+      "tombstone": true,
+      "reason": "The café has closed and the owner withdrew this page. Earlier fossils remain readable; nothing after this date is served.",
+      "content_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "prev_hash": "50301b175ad01258b5ac9ed7fd3b2c5658a80a55c7c827ccf4c27fb4433d8983",
+      "fossil_hash": "144e1a9d351ed29486dbf1ee33567b3c4ea61e3bc5db9613468e5b1800f45512"
+    }
+  ]
+}
+</script>
+<script src="fossil.js"></script>
+</body>
+</html>
