@@ -4,12 +4,12 @@
   "seed": 20261212,
   "urls": 5,
   "fossils": 260,
-  "stored_bytes": 134676,
+  "stored_bytes": 131298,
   "snapshot_bytes": 836546,
-  "ratio": 0.161,
+  "ratio": 0.157,
   "resolve_latency_ms": {
-    "median": 0.5646,
-    "p95": 5.4317,
+    "median": 0.4663,
+    "p95": 1.6026,
     "samples": 500,
     "label": "localhost, in-process resolve(); no network or disk"
   },
@@ -19,5 +19,5 @@
     "ok": true
   },
   "notes": "Synthetic site, reproducible seed. Delta ratio depends on edit size; rewrites and binary churn store near-full-size. Storage still grows forever - delta encoding changes the rate, not the direction. Latency is in-process on the machine that ran the benchmark.",
-  "generated_with": "contract-faithful stub in /tmp (fossilweb core Slice A not yet merged); MUST regenerate against real core at integration"
+  "generated_with": "real fossilweb core (integration)"
 }
