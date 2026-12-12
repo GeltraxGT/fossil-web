@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""fossil — CLI for Fossil Web (see CONTRACT.md / SPEC.md).
+
+Usage:
+  fossil demo
+  fossil bench
+  fossil fossilise <store> <url> <file>
+  fossil resolve <store> <address>        e.g. example.com/page@2026-12-12
+  fossil history <store> <url>
+  fossil diff <store> <url> <t1> <t2>
+
+Exit codes: 0 ok, 2 usage error or not found, 1 other error.
+Store files are JSONL append-only (created by `fossilise` if absent).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import mimetypes
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+USAGE = __doc__.strip()
+
+
+class UsageError(Exception):
+    pass
+
+
+def _load_core():
+    """Import fossilweb lazily so usage errors work without the core."""
+    try:
+        import fossilweb
+    except ImportError:
+        print(
+            "error: fossilweb core package not available "
+            "(Slice A not merged yet? see CONTRACT.md)",
+            file=sys.stderr,
+        )
+        return None
+    return fossilweb
+
+
+def _open_store(core, path: str, create: bool = False):
+    store_path = Path(path)
+    if store_path.exists():
+        return core.FossilStore.load(str(store_path))
+    if create:
+        return core.FossilStore()
+    raise UsageError(f"store not found: {path}")
+
+
+def cmd_demo(core) -> int:
+    store = core.FossilStore()
+    url = "example.com/page"
+    store.fossilise(url, "<h1>Hello</h1>\n<p>First version.</p>\n",
+                    at="2026-01-01T09:00:00Z")
+    store.fossilise(url, "<h1>Hello, world</h1>\n<p>First version.</p>\n"
+                         "<p>Added a paragraph.</p>\n",
+                    at="2026-06-01T09:00:00Z")
+    store.fossilise_tombstone(url, at="2026-12-01T09:00:00Z",
+                              reason="site retired")
+
+    print("Fossil Web demo (in-memory store, example data)")
+    for fossil in store.history(url):
+        kind = "tombstone" if fossil.tombstone else fossil.content_type
+        print(f"  #{fossil.seq} {fossil.timestamp.isoformat()} "
+              f"{kind} {fossil.fossil_hash[:12]}")
+    past = store.resolve_address(f"{url}@2026-03-01")
+    print(f"\n{url}@2026-03-01 ->\n{past.text}", end="")
+    now = store.resolve_address(f"{url}@2026-12-12")
+    if now.tombstone:
+        print(f"\n{url}@2026-12-12 -> tombstone "
+              f"({now.fossil.reason or 'no reason given'})")
+    diff = store.diff(url, "2026-01-01", "2026-06-01")
+    print(f"\ndiff 2026-01-01..2026-06-01 "
+          f"(+{diff.added}/-{diff.removed}):")
+    print(diff.unified, end="" if diff.unified.endswith("\n") else "\n")
+    ok, errors = store.verify()
+    print(f"\nverify: {'ok' if ok else 'FAILED: ' + '; '.join(map(str, errors))}")
+    stats = store.stats()
+    print(f"stats: {stats['fossils']} fossils, "
+          f"stored {stats['stored_bytes']}B vs "
+          f"snapshot {stats['snapshot_bytes']}B "
+          f"(ratio {stats['ratio']})")
+    return 0 if ok else 1
+
+
+def cmd_bench(core) -> int:
+    bench_path = REPO_ROOT / "bench" / "benchmark.py"
+    spec = importlib.util.spec_from_file_location("fossil_benchmark", bench_path)
+    if spec is None or spec.loader is None:
+        print(f"error: cannot load {bench_path}", file=sys.stderr)
+        return 1
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.main([])
+
+
+def cmd_fossilise(core, store_path: str, url: str, file_path: str) -> int:
+    content = Path(file_path).read_bytes()
+    content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
+    store = _open_store(core, store_path, create=True)
+    fossil = store.fossilise(url, content, content_type=content_type)
+    store.save(store_path)
+    print(f"fossilised {url} as #{fossil.seq} "
+          f"{fossil.fossil_hash[:12]} "
+          f"({fossil.snapshot_size}B snapshot, {fossil.stored_size}B stored)")
+    return 0
+
+
+def cmd_resolve(core, store_path: str, address: str) -> int:
+    store = _open_store(core, store_path)
+    resolution = store.resolve_address(address)
+    if resolution.tombstone:
+        reason = resolution.fossil.reason or "no reason given"
+        print(f"tombstone: {resolution.fossil.url} withdrawn at "
+              f"{resolution.fossil.timestamp.isoformat()} ({reason})")
+        return 0
+    sys.stdout.buffer.write(resolution.content)
+    if resolution.content and not resolution.content.endswith(b"\n"):
+        sys.stdout.buffer.write(b"\n")
+    return 0
+
+
+def cmd_history(core, store_path: str, url: str) -> int:
+    store = _open_store(core, store_path)
+    fossils = store.history(url)
+    if not fossils:
+        raise UsageError(f"no fossils for {url}")
+    for fossil in fossils:
+        kind = "tombstone" if fossil.tombstone else fossil.content_type
+        print(f"#{fossil.seq} {fossil.timestamp.isoformat()} {kind} "
+              f"{fossil.fossil_hash[:12]} "
+              f"stored={fossil.stored_size}B snapshot={fossil.snapshot_size}B")
+    return 0
+
+
+def cmd_diff(core, store_path: str, url: str, t1: str, t2: str) -> int:
+    store = _open_store(core, store_path)
+    diff = store.diff(url, t1, t2)
+    if diff.unified:
+        print(diff.unified, end="" if diff.unified.endswith("\n") else "\n")
+    else:
+        print("(no differences)")
+    print(f"+{diff.added}/-{diff.removed} lines "
+          f"({diff.from_hash[:12]} -> {diff.to_hash[:12]})", file=sys.stderr)
+    return 0
+
+
+COMMANDS = {
+    "demo": (0, lambda core, a: cmd_demo(core)),
+    "bench": (0, lambda core, a: cmd_bench(core)),
+    "fossilise": (3, lambda core, a: cmd_fossilise(core, *a)),
+    "resolve": (2, lambda core, a: cmd_resolve(core, *a)),
+    "history": (2, lambda core, a: cmd_history(core, *a)),
+    "diff": (4, lambda core, a: cmd_diff(core, *a)),
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(USAGE, file=sys.stderr if not argv else sys.stdout)
+        return 0 if argv else 2
+    name, args = argv[0], argv[1:]
+    entry = COMMANDS.get(name)
+    if entry is None:
+        print(f"error: unknown command {name!r}\n\n{USAGE}", file=sys.stderr)
+        return 2
+    arity, handler = entry
+    if len(args) != arity:
+        print(f"error: `fossil {name}` takes {arity} argument(s), "
+              f"got {len(args)}\n\n{USAGE}", file=sys.stderr)
+        return 2
+
+    core = _load_core()
+    if core is None:
+        return 1
+    try:
+        return handler(core, args)
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # core errors: not-found is usage-class (2)
+        not_found = getattr(core, "FossilNotFound", None)
+        if not_found is not None and isinstance(exc, not_found):
+            print(f"error: not found: {exc}", file=sys.stderr)
+            return 2
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
